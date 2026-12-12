@@ -1,6 +1,6 @@
 /bin/
-ircd
-irc
+/ircd
+/irc
 *.key
 *.pem
 .env
