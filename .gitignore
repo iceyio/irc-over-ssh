@@ -1,0 +1,9 @@
+/bin/
+ircd
+irc
+*.key
+*.pem
+.env
+users.txt
+coverage.out
+*.test
