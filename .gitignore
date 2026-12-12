@@ -1,6 +1,8 @@
 /bin/
 /ircd
 /irc
+/irc-ssh
+ssh_host_*
 *.key
 *.pem
 .env

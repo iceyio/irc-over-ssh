@@ -10,7 +10,7 @@ Requires Go 1.22+.
 make build
 ```
 
-Binaries are written to `bin/ircd` and `bin/irc`.
+Binaries are written to `bin/ircd`, `bin/irc`, and `bin/irc-ssh`.
 
 ## Usage
 
@@ -45,6 +45,13 @@ ssh -N -L 6667:127.0.0.1:6667 alice@chat.example.com
 ./bin/irc -server 127.0.0.1:6667 -nick alice
 ```
 
+SSH-native gateway (connect directly with `ssh`):
+
+```bash
+./bin/irc-ssh -addr 0.0.0.0:2222 -irc-addr 127.0.0.1:6667 -authorized-keys ~/.ssh/authorized_keys
+ssh -p 2222 alice@chat.example.com
+```
+
 ## Authentication
 
 Shared server password:
@@ -63,11 +70,12 @@ Per-user bcrypt credentials (`username:bcrypt_hash`):
 
 ## Deployment
 
-Install `ircd` and enable [`deploy/ircd.service`](deploy/ircd.service):
+Install `ircd` and `irc-ssh`, then enable [`deploy/ircd.service`](deploy/ircd.service) and optionally [`deploy/irc-ssh.service`](deploy/irc-ssh.service):
 
 ```bash
 sudo install -m 0755 bin/ircd /usr/local/bin/ircd
-sudo cp deploy/ircd.service /etc/systemd/system/ircd.service
+sudo install -m 0755 bin/irc-ssh /usr/local/bin/irc-ssh
+sudo cp deploy/ircd.service deploy/irc-ssh.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now ircd
 ```

@@ -1,0 +1,28 @@
+[Unit]
+Description=IRC over SSH Native Gateway (irc-ssh)
+After=network-online.target ircd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=irc-over-ssh
+ExecStart=/usr/local/bin/irc-ssh -addr 0.0.0.0:2222 -irc-addr 127.0.0.1:6667 -host-key /var/lib/irc-over-ssh/ssh_host_ed25519_key -authorized-keys /etc/irc-over-ssh/authorized_keys
+EnvironmentFile=-/etc/irc-over-ssh/ircd.env
+Restart=on-failure
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

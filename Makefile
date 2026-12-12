@@ -8,6 +8,7 @@ build:
 	@mkdir -p $(BIN_DIR)
 	go build -o $(BIN_DIR)/ircd ./cmd/ircd
 	go build -o $(BIN_DIR)/irc ./cmd/irc
+	go build -o $(BIN_DIR)/irc-ssh ./cmd/irc-ssh
 
 test:
 	go test -count=1 ./...
