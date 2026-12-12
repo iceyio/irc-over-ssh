@@ -142,3 +142,69 @@ func TestClientAutoPongKeepalive(t *testing.T) {
 	case <-time.After(220 * time.Millisecond):
 	}
 }
+
+func TestClientAutoReconnect(t *testing.T) {
+	ln1, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	addr := ln1.Addr().String()
+
+	srv1, err := server.New(server.Config{Addr: addr})
+	if err != nil {
+		t.Fatalf("server1.New: %v", err)
+	}
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	go func() { _ = srv1.Serve(ctx1, ln1) }()
+	<-srv1.Ready()
+
+	connCtx, connCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer connCancel()
+
+	c, err := Connect(connCtx, Config{
+		ServerAddr:        addr,
+		Nick:              "reconn",
+		Reconnect:         true,
+		ReconnectMinDelay: 40 * time.Millisecond,
+		ReconnectMaxDelay: 120 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer c.Close()
+
+	waitEvent(t, c.Events(), func(e RegisteredEvent) bool { return e.Nick == "reconn" })
+
+	// Shut down server1 and restart server2 on the same address.
+	cancel1()
+	shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	_ = srv1.Shutdown(shutCtx)
+	shutCancel()
+
+	waitEvent(t, c.Events(), func(e ReconnectingEvent) bool { return e.Attempt >= 1 })
+
+	ln2, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatalf("re-listen %s: %v", addr, err)
+	}
+	srv2, err := server.New(server.Config{Addr: addr})
+	if err != nil {
+		t.Fatalf("server2.New: %v", err)
+	}
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	go func() { _ = srv2.Serve(ctx2, ln2) }()
+	<-srv2.Ready()
+	defer func() {
+		sc, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv2.Shutdown(sc)
+	}()
+
+	waitEvent(t, c.Events(), func(e RegisteredEvent) bool { return e.Nick == "reconn" })
+
+	if err := c.Join("#back"); err != nil {
+		t.Fatalf("Join after reconnect: %v", err)
+	}
+	waitEvent(t, c.Events(), func(e NamesEvent) bool { return e.Channel == "#back" })
+}

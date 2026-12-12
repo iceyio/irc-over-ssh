@@ -36,6 +36,7 @@ func main() {
 		sshKnownHosts   = flag.String("ssh-known-hosts", "", "Path to SSH known_hosts file (defaults to ~/.ssh/known_hosts)")
 		sshInsecureHost = flag.Bool("ssh-insecure-ignore-host-key", false, "Skip SSH host key verification (insecure)")
 		forwardOnly     = flag.String("forward-only", "", "Run local SSH port-forwarder on this address (e.g. 127.0.0.1:6667) without launching TUI")
+		reconnect       = flag.Bool("reconnect", true, "Automatically reconnect on unexpected disconnect")
 	)
 	flag.Parse()
 
@@ -81,6 +82,7 @@ func main() {
 		RealName:   *realName,
 		Password:   *pass,
 		Dial:       dialFn,
+		Reconnect:  *reconnect,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "connection failed: %v\n", err)

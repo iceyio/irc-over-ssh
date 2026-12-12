@@ -1,13 +1,16 @@
 package tui
 
 import (
+	"bytes"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/isaiah76/irc-over-ssh/internal/client"
+	"github.com/muesli/termenv"
 )
 
 func TestParseCommand(t *testing.T) {
@@ -92,5 +95,77 @@ func TestModelEventsBufferSwitchingAndView(t *testing.T) {
 	m = updated.(Model)
 	if m.findBuffer("#general") != nil {
 		t.Fatalf("expected #general buffer to be removed after self PART")
+	}
+}
+
+func TestTabCompleterAndKeyTab(t *testing.T) {
+	var tc TabCompleter
+	members := []string{"@alice", "alex", "bob"}
+
+	// Slash command completion.
+	out, pos, ok := tc.Complete("/jo", 3, members)
+	if !ok || out != "/join " || pos != len("/join ") {
+		t.Fatalf("slash completion = %q pos=%d ok=%v", out, pos, ok)
+	}
+
+	// Nick completion at start of line appends ": " and cycles candidates.
+	tc.Reset()
+	out, _, ok = tc.Complete("al", 2, members)
+	if !ok || out != "alice: " {
+		t.Fatalf("first nick completion = %q ok=%v", out, ok)
+	}
+	out, _, ok = tc.Complete(out, len(out), members)
+	if !ok || out != "alex: " {
+		t.Fatalf("second nick completion = %q ok=%v", out, ok)
+	}
+
+	// Mid-line completion appends single space.
+	tc.Reset()
+	out, _, ok = tc.Complete("hey b", 5, members)
+	if !ok || out != "hey bob " {
+		t.Fatalf("mid-line completion = %q ok=%v", out, ok)
+	}
+
+	// Model KeyTab integration.
+	m := NewModel(Options{ServerLabel: "test", InitialWidth: 100, InitialHeight: 24})
+	updated, _ := m.Update(ircEventMsg{ev: client.JoinEvent{Channel: "#dev", Nick: "me", Time: time.Now()}})
+	m = updated.(Model)
+	updated, _ = m.Update(ircEventMsg{ev: client.NamesEvent{Channel: "#dev", Names: members, Time: time.Now()}})
+	m = updated.(Model)
+
+	m.input.SetValue("/na")
+	m.input.SetCursor(3)
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m = updated.(Model)
+	if m.input.Value() != "/names " {
+		t.Fatalf("Model KeyTab input = %q, want '/names '", m.input.Value())
+	}
+}
+
+func TestCustomRendererAndReconnectingEvent(t *testing.T) {
+	var buf bytes.Buffer
+	r := lipgloss.NewRenderer(&buf)
+	r.SetColorProfile(termenv.ANSI256)
+	m := NewModel(Options{
+		ServerLabel:   "127.0.0.1:6667",
+		ViaSSH:        true,
+		Renderer:      r,
+		InitialWidth:  100,
+		InitialHeight: 24,
+	})
+
+	updated, _ := m.Update(ircEventMsg{ev: client.ReconnectingEvent{
+		Attempt: 2,
+		Delay:   2 * time.Second,
+		Time:    time.Now(),
+	}})
+	m = updated.(Model)
+
+	view := m.View()
+	if !strings.Contains(view, "reconnecting in 2s (attempt 2)") {
+		t.Fatalf("expected reconnecting message in view:\n%s", view)
+	}
+	if !strings.Contains(view, "\x1b[") {
+		t.Fatalf("expected ANSI escape sequences from custom ANSI256 renderer")
 	}
 }

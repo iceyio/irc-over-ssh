@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/isaiah76/irc-over-ssh/internal/protocol"
@@ -18,14 +19,17 @@ type DialFunc func(ctx context.Context, addr string) (net.Conn, error)
 
 // Config configures a headless IRC Client connection.
 type Config struct {
-	ServerAddr   string
-	Nick         string
-	User         string
-	RealName     string
-	Password     string
-	Dial         DialFunc
-	WriteTimeout time.Duration
-	EventBuffer  int
+	ServerAddr        string
+	Nick              string
+	User              string
+	RealName          string
+	Password          string
+	Dial              DialFunc
+	WriteTimeout      time.Duration
+	EventBuffer       int
+	Reconnect         bool
+	ReconnectMinDelay time.Duration
+	ReconnectMaxDelay time.Duration
 }
 
 // Event is implemented by all typed IRC client events.
@@ -133,6 +137,13 @@ type DisconnectedEvent struct {
 	Time time.Time
 }
 
+type ReconnectingEvent struct {
+	Attempt int
+	Delay   time.Duration
+	Err     error
+	Time    time.Time
+}
+
 func (RegisteredEvent) isEvent()   {}
 func (MessageEvent) isEvent()      {}
 func (JoinEvent) isEvent()         {}
@@ -148,18 +159,21 @@ func (InviteEvent) isEvent()       {}
 func (SystemEvent) isEvent()       {}
 func (ErrorEvent) isEvent()        {}
 func (DisconnectedEvent) isEvent() {}
+func (ReconnectingEvent) isEvent() {}
 
 // Client is a concurrent, UI-agnostic IRC client.
 type Client struct {
-	conn         *transport.Conn
-	writeTimeout time.Duration
+	cfg  Config
+	dial DialFunc
 
-	mu   sync.RWMutex
-	nick string
+	mu         sync.RWMutex
+	activeConn *transport.Conn
+	nick       string
 
 	sendCh    chan protocol.Message
 	events    chan Event
 	done      chan struct{}
+	closing   atomic.Bool
 	closeOnce sync.Once
 	wg        sync.WaitGroup
 
@@ -186,6 +200,12 @@ func Connect(ctx context.Context, cfg Config) (*Client, error) {
 	if cfg.EventBuffer <= 0 {
 		cfg.EventBuffer = 256
 	}
+	if cfg.ReconnectMinDelay <= 0 {
+		cfg.ReconnectMinDelay = time.Second
+	}
+	if cfg.ReconnectMaxDelay <= 0 {
+		cfg.ReconnectMaxDelay = 30 * time.Second
+	}
 
 	dial := cfg.Dial
 	if dial == nil {
@@ -201,8 +221,8 @@ func Connect(ctx context.Context, cfg Config) (*Client, error) {
 	}
 
 	c := &Client{
-		conn:         transport.NewConn(nc),
-		writeTimeout: cfg.WriteTimeout,
+		cfg:          cfg,
+		dial:         dial,
 		nick:         cfg.Nick,
 		sendCh:       make(chan protocol.Message, 128),
 		events:       make(chan Event, cfg.EventBuffer),
@@ -210,24 +230,8 @@ func Connect(ctx context.Context, cfg Config) (*Client, error) {
 		pendingNames: make(map[string][]string),
 	}
 
-	c.wg.Add(2)
-	go c.writeLoop()
-	go c.readLoop()
-
-	if cfg.Password != "" {
-		if err := c.SendRaw(protocol.Message{Command: "PASS", Params: []string{cfg.Password}}); err != nil {
-			_ = c.Close()
-			return nil, err
-		}
-	}
-	if err := c.SendRaw(protocol.Message{Command: "NICK", Params: []string{cfg.Nick}}); err != nil {
-		_ = c.Close()
-		return nil, err
-	}
-	if err := c.SendRaw(protocol.Message{Command: "USER", Params: []string{cfg.User, "0", "*", cfg.RealName}}); err != nil {
-		_ = c.Close()
-		return nil, err
-	}
+	c.wg.Add(1)
+	go c.sessionLoop(nc)
 
 	return c, nil
 }
@@ -326,6 +330,7 @@ func (c *Client) Kick(channel, nick string, reason ...string) error {
 }
 
 func (c *Client) Quit(reason string) error {
+	c.closing.Store(true)
 	if reason == "" {
 		reason = "Leaving"
 	}
@@ -334,41 +339,159 @@ func (c *Client) Quit(reason string) error {
 
 // Close terminates the client connection and waits for background loops to exit.
 func (c *Client) Close() error {
-	var err error
+	c.closing.Store(true)
 	c.closeOnce.Do(func() {
 		close(c.done)
-		err = c.conn.Close()
 	})
+	c.mu.RLock()
+	conn := c.activeConn
+	c.mu.RUnlock()
+	var err error
+	if conn != nil {
+		err = conn.Close()
+	}
 	c.wg.Wait()
 	return err
 }
 
-func (c *Client) writeLoop() {
-	defer c.wg.Done()
-	for {
-		select {
-		case <-c.done:
-			return
-		case msg := <-c.sendCh:
-			deadline := time.Now().Add(c.writeTimeout)
-			if err := c.conn.WriteMessage(msg, deadline); err != nil {
-				c.closeOnce.Do(func() {
-					close(c.done)
-					_ = c.conn.Close()
-				})
-				return
-			}
-		}
-	}
-}
-
-func (c *Client) readLoop() {
+func (c *Client) sessionLoop(initial net.Conn) {
 	defer c.wg.Done()
 	defer close(c.events)
 
+	nc := initial
+	attempt := 0
+	var lastErr error
+
+	for {
+		if nc != nil {
+			tc := transport.NewConn(nc)
+			c.mu.Lock()
+			c.activeConn = tc
+			clear(c.pendingNames)
+			c.mu.Unlock()
+
+			var regOK atomic.Bool
+			discErr := c.runConnection(tc, &regOK)
+			lastErr = discErr
+
+			c.mu.Lock()
+			c.activeConn = nil
+			c.mu.Unlock()
+			_ = tc.Close()
+
+			if regOK.Load() {
+				attempt = 0
+			}
+			nc = nil
+		}
+
+		if c.closing.Load() || !c.cfg.Reconnect {
+			c.emit(DisconnectedEvent{Err: lastErr, Time: time.Now()})
+			return
+		}
+
+		select {
+		case <-c.done:
+			c.emit(DisconnectedEvent{Err: lastErr, Time: time.Now()})
+			return
+		default:
+		}
+
+		delay := c.reconnectDelay(attempt)
+		attempt++
+		c.emit(ReconnectingEvent{
+			Attempt: attempt,
+			Delay:   delay,
+			Err:     lastErr,
+			Time:    time.Now(),
+		})
+
+		timer := time.NewTimer(delay)
+		select {
+		case <-c.done:
+			timer.Stop()
+			c.emit(DisconnectedEvent{Err: lastErr, Time: time.Now()})
+			return
+		case <-timer.C:
+		}
+
+		if c.closing.Load() {
+			c.emit(DisconnectedEvent{Err: lastErr, Time: time.Now()})
+			return
+		}
+
+		dialCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		go func() {
+			select {
+			case <-c.done:
+				cancel()
+			case <-dialCtx.Done():
+			}
+		}()
+		nextConn, err := c.dial(dialCtx, c.cfg.ServerAddr)
+		cancel()
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		nc = nextConn
+	}
+}
+
+func (c *Client) reconnectDelay(attempt int) time.Duration {
+	if attempt < 0 {
+		attempt = 0
+	}
+	if attempt > 10 {
+		attempt = 10
+	}
+	delay := c.cfg.ReconnectMinDelay << attempt
+	if delay > c.cfg.ReconnectMaxDelay || delay <= 0 {
+		delay = c.cfg.ReconnectMaxDelay
+	}
+	return delay
+}
+
+func (c *Client) runConnection(tc *transport.Conn, regOK *atomic.Bool) error {
+	connDone := make(chan struct{})
+	var closeConnOnce sync.Once
+	stopConn := func() {
+		closeConnOnce.Do(func() {
+			close(connDone)
+			_ = tc.Close()
+		})
+	}
+
+	var loopWG sync.WaitGroup
+	loopWG.Add(1)
+	go func() {
+		defer loopWG.Done()
+		defer stopConn()
+		for {
+			select {
+			case <-c.done:
+				return
+			case <-connDone:
+				return
+			case msg := <-c.sendCh:
+				deadline := time.Now().Add(c.cfg.WriteTimeout)
+				if err := tc.WriteMessage(msg, deadline); err != nil {
+					return
+				}
+			}
+		}
+	}()
+
+	// Send registration handshake directly on this connection before reading.
+	if err := c.sendRegistration(tc); err != nil {
+		stopConn()
+		loopWG.Wait()
+		return err
+	}
+
 	var discErr error
 	for {
-		msg, err := c.conn.ReadMessage(time.Time{})
+		msg, err := tc.ReadMessage(time.Time{})
 		if err != nil {
 			if errors.Is(err, protocol.ErrEmptyMessage) {
 				continue
@@ -378,15 +501,29 @@ func (c *Client) readLoop() {
 			}
 			break
 		}
+		if msg.Command == protocol.RPL_WELCOME {
+			regOK.Store(true)
+		}
 		c.dispatch(msg)
 	}
 
-	c.closeOnce.Do(func() {
-		close(c.done)
-		_ = c.conn.Close()
-	})
+	stopConn()
+	loopWG.Wait()
+	return discErr
+}
 
-	c.emit(DisconnectedEvent{Err: discErr, Time: time.Now()})
+func (c *Client) sendRegistration(tc *transport.Conn) error {
+	nick := c.Nick()
+	deadline := time.Now().Add(c.cfg.WriteTimeout)
+	if c.cfg.Password != "" {
+		if err := tc.WriteMessage(protocol.Message{Command: "PASS", Params: []string{c.cfg.Password}}, deadline); err != nil {
+			return err
+		}
+	}
+	if err := tc.WriteMessage(protocol.Message{Command: "NICK", Params: []string{nick}}, deadline); err != nil {
+		return err
+	}
+	return tc.WriteMessage(protocol.Message{Command: "USER", Params: []string{c.cfg.User, "0", "*", c.cfg.RealName}}, deadline)
 }
 
 func (c *Client) emit(ev Event) {

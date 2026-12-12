@@ -18,10 +18,13 @@ const serverBufferName = "[server]"
 
 // Options configures the terminal IRC client UI.
 type Options struct {
-	Client      *client.Client
-	ServerLabel string
-	ViaSSH      bool
-	AutoJoin    []string
+	Client        *client.Client
+	ServerLabel   string
+	ViaSSH        bool
+	AutoJoin      []string
+	Renderer      *lipgloss.Renderer
+	InitialWidth  int
+	InitialHeight int
 }
 
 type BufferKind int
@@ -73,14 +76,15 @@ type Model struct {
 	nick        string
 	connected   bool
 
-	theme    theme
-	buffers  []*Buffer
-	active   int
-	viewport viewport.Model
-	input    textinput.Model
-	width    int
-	height   int
-	ready    bool
+	theme     theme
+	completer TabCompleter
+	buffers   []*Buffer
+	active    int
+	viewport  viewport.Model
+	input     textinput.Model
+	width     int
+	height    int
+	ready     bool
 }
 
 // NewModel constructs a Model for the provided Options.
@@ -105,24 +109,35 @@ func NewModel(opts Options) Model {
 		}},
 	}
 
-	return Model{
+	m := Model{
 		client:      opts.Client,
 		serverLabel: opts.ServerLabel,
 		viaSSH:      opts.ViaSSH,
 		autoJoin:    opts.AutoJoin,
 		nick:        nick,
-		theme:       defaultTheme(),
+		theme:       defaultTheme(opts.Renderer),
 		buffers:     []*Buffer{srvBuf},
 		active:      0,
 		input:       ti,
 	}
+	if opts.InitialWidth > 0 && opts.InitialHeight > 0 {
+		m.width = opts.InitialWidth
+		m.height = opts.InitialHeight
+		m.resizeLayout()
+		m.refreshViewport(true)
+	}
+	return m
+}
+
+// NewProgram constructs a Bubble Tea program without starting it.
+func NewProgram(opts Options, teaOpts ...tea.ProgramOption) *tea.Program {
+	allOpts := append([]tea.ProgramOption{tea.WithAltScreen()}, teaOpts...)
+	return tea.NewProgram(NewModel(opts), allOpts...)
 }
 
 // Run starts the interactive Bubble Tea program.
 func Run(opts Options, teaOpts ...tea.ProgramOption) error {
-	allOpts := append([]tea.ProgramOption{tea.WithAltScreen()}, teaOpts...)
-	p := tea.NewProgram(NewModel(opts), allOpts...)
-	_, err := p.Run()
+	_, err := NewProgram(opts, teaOpts...).Run()
 	return err
 }
 
@@ -177,7 +192,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
+		if msg.Type != tea.KeyTab {
+			m.completer.Reset()
+		}
 		switch msg.Type {
+		case tea.KeyTab:
+			if newLine, newPos, ok := m.completer.Complete(m.input.Value(), m.input.Position(), m.activeBuffer().Members); ok {
+				m.input.SetValue(newLine)
+				m.input.SetCursor(newPos)
+			}
+			return m, nil
+
 		case tea.KeyCtrlC:
 			if m.client != nil {
 				_ = m.client.Quit("Leaving")
@@ -254,10 +279,24 @@ func (m *Model) handleIRCEvent(ev client.Event) {
 			Text: fmt.Sprintf("Registered as %s (%s)", e.Nick, e.Message),
 		})
 		if m.client != nil {
+			joined := make(map[string]struct{})
 			for _, ch := range m.autoJoin {
 				ch = strings.TrimSpace(ch)
 				if ch != "" {
-					_ = m.client.Join(ch)
+					key := strings.ToLower(ch)
+					if _, seen := joined[key]; !seen {
+						joined[key] = struct{}{}
+						_ = m.client.Join(ch)
+					}
+				}
+			}
+			for _, buf := range m.buffers {
+				if buf.Kind == BufferChannel {
+					key := strings.ToLower(buf.Name)
+					if _, seen := joined[key]; !seen {
+						joined[key] = struct{}{}
+						_ = m.client.Join(buf.Name)
+					}
 				}
 			}
 		}
@@ -442,6 +481,14 @@ func (m *Model) handleIRCEvent(ev client.Event) {
 			txt = fmt.Sprintf("Disconnected: %v", e.Err)
 		}
 		m.appendLine(serverBufferName, ChatLine{Time: e.Time, Kind: LineError, Text: txt})
+
+	case client.ReconnectingEvent:
+		m.connected = false
+		m.appendLine(serverBufferName, ChatLine{
+			Time: e.Time,
+			Kind: LineSystem,
+			Text: fmt.Sprintf("Connection lost; reconnecting in %s (attempt %d)...", e.Delay.Round(time.Millisecond), e.Attempt),
+		})
 	}
 }
 
@@ -817,7 +864,7 @@ func (m *Model) refreshViewport(forceBottom bool) {
 	}
 	wasAtBottom := forceBottom || m.viewport.AtBottom()
 	buf := m.activeBuffer()
-	wrapStyle := lipgloss.NewStyle().Width(m.viewport.Width)
+	wrapStyle := m.theme.renderer.NewStyle().Width(m.viewport.Width)
 
 	var rendered []string
 	for _, line := range buf.Lines {
@@ -841,7 +888,7 @@ func (m *Model) formatLine(line ChatLine) string {
 	case LineNotice:
 		return ts + " " + m.theme.noticeText.Render("-"+line.Author+"- "+line.Text)
 	default:
-		author := nickStyle(line.Author).Render("<" + line.Author + ">")
+		author := m.theme.nickStyle(line.Author).Render("<" + line.Author + ">")
 		return ts + " " + author + " " + line.Text
 	}
 }
@@ -891,14 +938,14 @@ func (m Model) View() string {
 	sidebar := m.theme.sidebar.Width(sw).Height(mainHeight).Render(strings.Join(sideItems, "\n"))
 
 	// Center viewport.
-	center := lipgloss.NewStyle().Width(m.viewport.Width).Height(mainHeight).Padding(0, 1).Render(m.viewport.View())
+	center := m.theme.renderer.NewStyle().Width(m.viewport.Width).Height(mainHeight).Padding(0, 1).Render(m.viewport.View())
 
 	// Optional right-hand member list.
 	parts := []string{sidebar, center}
 	if mw := m.membersWidth(); mw > 0 {
 		memberLines := []string{m.theme.paneTitle.Render(fmt.Sprintf("Users (%d)", len(active.Members)))}
 		for _, member := range active.Members {
-			memberLines = append(memberLines, nickStyle(strings.TrimPrefix(member, "@")).Render(member))
+			memberLines = append(memberLines, m.theme.nickStyle(strings.TrimPrefix(member, "@")).Render(member))
 		}
 		membersPane := m.theme.membersPane.Width(mw).Height(mainHeight).Render(strings.Join(memberLines, "\n"))
 		parts = append(parts, membersPane)

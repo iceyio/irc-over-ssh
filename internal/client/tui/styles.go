@@ -18,6 +18,7 @@ var nickPalette = []lipgloss.Color{
 }
 
 type theme struct {
+	renderer     *lipgloss.Renderer
 	header       lipgloss.Style
 	sshBadge     lipgloss.Style
 	tcpBadge     lipgloss.Style
@@ -37,71 +38,79 @@ type theme struct {
 	helpHint     lipgloss.Style
 }
 
-func defaultTheme() theme {
+func defaultTheme(r *lipgloss.Renderer) theme {
+	if r == nil {
+		r = lipgloss.DefaultRenderer()
+	}
 	return theme{
-		header: lipgloss.NewStyle().
+		renderer: r,
+		header: r.NewStyle().
 			Bold(true).
 			Foreground(lipgloss.Color("255")).
 			Background(lipgloss.Color("236")).
 			Padding(0, 1),
-		sshBadge: lipgloss.NewStyle().
+		sshBadge: r.NewStyle().
 			Bold(true).
 			Foreground(lipgloss.Color("232")).
 			Background(lipgloss.Color("78")).
 			Padding(0, 1),
-		tcpBadge: lipgloss.NewStyle().
+		tcpBadge: r.NewStyle().
 			Bold(true).
 			Foreground(lipgloss.Color("255")).
 			Background(lipgloss.Color("62")).
 			Padding(0, 1),
-		sidebar: lipgloss.NewStyle().
+		sidebar: r.NewStyle().
 			Border(lipgloss.NormalBorder(), false, true, false, false).
 			BorderForeground(lipgloss.Color("239")).
 			Padding(0, 1),
-		membersPane: lipgloss.NewStyle().
+		membersPane: r.NewStyle().
 			Border(lipgloss.NormalBorder(), false, false, false, true).
 			BorderForeground(lipgloss.Color("239")).
 			Padding(0, 1),
-		paneTitle: lipgloss.NewStyle().
+		paneTitle: r.NewStyle().
 			Bold(true).
 			Foreground(lipgloss.Color("248")).
 			MarginBottom(1),
-		activeItem: lipgloss.NewStyle().
+		activeItem: r.NewStyle().
 			Bold(true).
 			Foreground(lipgloss.Color("81")),
-		inactiveItem: lipgloss.NewStyle().
+		inactiveItem: r.NewStyle().
 			Foreground(lipgloss.Color("250")),
-		unreadBadge: lipgloss.NewStyle().
+		unreadBadge: r.NewStyle().
 			Bold(true).
 			Foreground(lipgloss.Color("220")),
-		timestamp: lipgloss.NewStyle().
+		timestamp: r.NewStyle().
 			Foreground(lipgloss.Color("242")),
-		systemText: lipgloss.NewStyle().
+		systemText: r.NewStyle().
 			Foreground(lipgloss.Color("245")),
-		errorText: lipgloss.NewStyle().
+		errorText: r.NewStyle().
 			Bold(true).
 			Foreground(lipgloss.Color("203")),
-		actionText: lipgloss.NewStyle().
+		actionText: r.NewStyle().
 			Italic(true).
 			Foreground(lipgloss.Color("183")),
-		noticeText: lipgloss.NewStyle().
+		noticeText: r.NewStyle().
 			Foreground(lipgloss.Color("179")),
-		topicBar: lipgloss.NewStyle().
+		topicBar: r.NewStyle().
 			Foreground(lipgloss.Color("248")).
 			Background(lipgloss.Color("235")).
 			Padding(0, 1),
-		inputBox: lipgloss.NewStyle().
+		inputBox: r.NewStyle().
 			Border(lipgloss.NormalBorder(), true, false, false, false).
 			BorderForeground(lipgloss.Color("239")).
 			Padding(0, 1),
-		helpHint: lipgloss.NewStyle().
+		helpHint: r.NewStyle().
 			Foreground(lipgloss.Color("243")),
 	}
 }
 
-func nickStyle(nick string) lipgloss.Style {
+func (t theme) nickStyle(nick string) lipgloss.Style {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(nick))
 	idx := int(h.Sum32()) % len(nickPalette)
-	return lipgloss.NewStyle().Bold(true).Foreground(nickPalette[idx])
+	r := t.renderer
+	if r == nil {
+		r = lipgloss.DefaultRenderer()
+	}
+	return r.NewStyle().Bold(true).Foreground(nickPalette[idx])
 }
