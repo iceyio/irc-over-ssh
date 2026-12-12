@@ -18,7 +18,35 @@ func (s *Server) handleMessage(sess *Session, msg protocol.Message) {
 		return
 	}
 
-	sess.lastActivity = time.Now()
+	now := time.Now()
+	sess.lastActivity = now
+
+	if msg.Command != "PING" && msg.Command != "PONG" && msg.Command != "QUIT" && sess.limiter != nil {
+		if !sess.limiter.allow(now) {
+			sess.rateViolations++
+			sess.lastRateViolation = now
+			if sess.rateViolations >= 10 {
+				s.disconnectSessionLocked(sess, "Excess Flood", true)
+				return
+			}
+			if now.Sub(sess.lastRateNotice) >= 2*time.Second {
+				sess.lastRateNotice = now
+				target := sess.nick
+				if target == "" {
+					target = "*"
+				}
+				sess.TrySend(protocol.Message{
+					Prefix:  s.cfg.ServerName,
+					Command: "NOTICE",
+					Params:  []string{target, "Rate limit exceeded, please slow down"},
+				})
+			}
+			return
+		}
+		if sess.rateViolations > 0 && now.Sub(sess.lastRateViolation) >= 2*time.Second {
+			sess.rateViolations = 0
+		}
+	}
 
 	switch msg.Command {
 	case "PING":
@@ -251,6 +279,13 @@ func (s *Server) handleJoin(sess *Session, msg protocol.Message) {
 			s.sendNumeric(sess, protocol.RPL_NOTOPIC, ch.Name, "No topic is set")
 		}
 		s.sendNamesReplyLocked(sess, ch)
+		for _, entry := range ch.History {
+			sess.TrySend(protocol.Message{
+				Prefix:  entry.Prefix,
+				Command: "PRIVMSG",
+				Params:  []string{ch.Name, fmt.Sprintf("[%s] %s", entry.Time.Format("15:04"), entry.Text)},
+			})
+		}
 	}
 }
 
@@ -342,6 +377,13 @@ func (s *Server) handlePrivMsg(sess *Session, msg protocol.Message, isNotice boo
 			Command: cmd,
 			Params:  []string{ch.Name, text},
 		}, sess)
+		if !isNotice && s.cfg.ChannelHistorySize > 0 {
+			ch.addHistory(HistoryEntry{
+				Time:   time.Now(),
+				Prefix: sess.Prefix(),
+				Text:   text,
+			}, s.cfg.ChannelHistorySize)
+		}
 		return
 	}
 

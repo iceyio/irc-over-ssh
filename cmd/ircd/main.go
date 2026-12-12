@@ -23,10 +23,14 @@ func main() {
 		password     = flag.String("password", "", "Shared server password (or set IRCD_PASSWORD)")
 		usersFile    = flag.String("users-file", "", "Path to username:bcrypt_hash credentials file")
 		hashPassword = flag.Bool("hash-password", false, "Read a password from stdin/TTY, print its bcrypt hash, and exit")
-		pingInterval = flag.Duration("ping-interval", 60*time.Second, "Idle interval before sending PING")
-		pingTimeout  = flag.Duration("ping-timeout", 30*time.Second, "Time to wait for PONG before disconnecting")
-		maxClients   = flag.Int("max-clients", 256, "Maximum concurrent client connections")
-		logLevel     = flag.String("log-level", "info", "Log level (debug, info, warn, error)")
+		pingInterval  = flag.Duration("ping-interval", 60*time.Second, "Idle interval before sending PING")
+		pingTimeout   = flag.Duration("ping-timeout", 30*time.Second, "Time to wait for PONG before disconnecting")
+		maxClients    = flag.Int("max-clients", 256, "Maximum concurrent client connections")
+		maxConnsPerIP = flag.Int("max-conns-per-ip", 32, "Maximum concurrent connections per IP (<0 disables)")
+		rateLimit     = flag.Float64("rate-limit", 15, "Allowed commands per second per client (<0 disables)")
+		rateBurst     = flag.Int("rate-burst", 30, "Command burst allowance per client")
+		historySize   = flag.Int("history", 50, "Recent channel messages replayed on JOIN (<0 disables)")
+		logLevel      = flag.String("log-level", "info", "Log level (debug, info, warn, error)")
 	)
 	flag.Parse()
 
@@ -47,14 +51,18 @@ func main() {
 	}))
 
 	srv, err := server.New(server.Config{
-		Addr:         *addr,
-		ServerName:   *serverName,
-		Password:     *password,
-		UsersFile:    *usersFile,
-		PingInterval: *pingInterval,
-		PingTimeout:  *pingTimeout,
-		MaxClients:   *maxClients,
-		Logger:       logger,
+		Addr:               *addr,
+		ServerName:         *serverName,
+		Password:           *password,
+		UsersFile:          *usersFile,
+		PingInterval:       *pingInterval,
+		PingTimeout:        *pingTimeout,
+		MaxClients:         *maxClients,
+		MaxConnsPerIP:      *maxConnsPerIP,
+		RateLimitRate:      *rateLimit,
+		RateLimitBurst:     *rateBurst,
+		ChannelHistorySize: *historySize,
+		Logger:             logger,
 	})
 	if err != nil {
 		logger.Error("failed to initialize server", "err", err)

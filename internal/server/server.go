@@ -25,6 +25,7 @@ type Server struct {
 	clients  map[uint64]*Session
 	nicks    map[string]*Session
 	channels map[string]*Channel
+	ipConns  map[string]int
 
 	stopOnce  sync.Once
 	stopCh    chan struct{}
@@ -58,6 +59,7 @@ func New(cfg Config) (*Server, error) {
 		clients:   make(map[uint64]*Session),
 		nicks:     make(map[string]*Session),
 		channels:  make(map[string]*Channel),
+		ipConns:   make(map[string]int),
 		stopCh:    make(chan struct{}),
 		readyCh:   make(chan struct{}),
 	}, nil
@@ -139,6 +141,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 
 func (s *Server) acceptConn(nc net.Conn) {
 	conn := transport.NewConn(nc)
+	sess := newSession(0, conn, s.cfg.SendQueueSize, s.cfg.RateLimitRate, s.cfg.RateLimitBurst)
 
 	s.mu.Lock()
 	if len(s.clients) >= s.cfg.MaxClients {
@@ -150,10 +153,20 @@ func (s *Server) acceptConn(nc net.Conn) {
 		_ = conn.Close()
 		return
 	}
+	if s.cfg.MaxConnsPerIP > 0 && s.ipConns[sess.remoteHost] >= s.cfg.MaxConnsPerIP {
+		s.mu.Unlock()
+		_ = conn.WriteMessage(protocol.Message{
+			Command: "ERROR",
+			Params:  []string{"Too many connections from your IP"},
+		}, time.Now().Add(2*time.Second))
+		_ = conn.Close()
+		return
+	}
 
 	s.nextID++
-	sess := newSession(s.nextID, conn, s.cfg.SendQueueSize)
+	sess.id = s.nextID
 	s.clients[sess.id] = sess
+	s.ipConns[sess.remoteHost]++
 	s.mu.Unlock()
 
 	s.cfg.Logger.Debug("client connected", "id", sess.id, "remote", sess.remoteHost)
@@ -275,7 +288,14 @@ func (s *Server) disconnectSessionLocked(sess *Session, reason string, flush boo
 }
 
 func (s *Server) removeSessionLocked(sess *Session) {
-	delete(s.clients, sess.id)
+	if _, ok := s.clients[sess.id]; ok {
+		delete(s.clients, sess.id)
+		if count := s.ipConns[sess.remoteHost] - 1; count > 0 {
+			s.ipConns[sess.remoteHost] = count
+		} else {
+			delete(s.ipConns, sess.remoteHost)
+		}
+	}
 	if sess.nick != "" {
 		norm := protocol.Normalize(sess.nick)
 		if s.nicks[norm] == sess {

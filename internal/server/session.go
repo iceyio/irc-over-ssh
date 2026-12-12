@@ -16,15 +16,19 @@ type Session struct {
 	conn       *transport.Conn
 	remoteHost string
 
-	nick         string
-	user         string
-	realName     string
-	pass         string
-	registered   bool
-	lastActivity time.Time
-	pingPending  bool
-	pingToken    string
-	channels     map[string]*Channel
+	nick              string
+	user              string
+	realName          string
+	pass              string
+	registered        bool
+	lastActivity      time.Time
+	pingPending       bool
+	pingToken         string
+	channels          map[string]*Channel
+	limiter           *tokenBucket
+	rateViolations    int
+	lastRateViolation time.Time
+	lastRateNotice    time.Time
 
 	sendCh    chan protocol.Message
 	drainCh   chan struct{}
@@ -33,7 +37,7 @@ type Session struct {
 	closeOnce sync.Once
 }
 
-func newSession(id uint64, conn *transport.Conn, sendQueueSize int) *Session {
+func newSession(id uint64, conn *transport.Conn, sendQueueSize int, rate float64, burst int) *Session {
 	host := "unknown"
 	if addr := conn.RemoteAddr(); addr != nil {
 		h, _, err := net.SplitHostPort(addr.String())
@@ -44,12 +48,19 @@ func newSession(id uint64, conn *transport.Conn, sendQueueSize int) *Session {
 		}
 	}
 
+	now := time.Now()
+	var limiter *tokenBucket
+	if rate > 0 {
+		limiter = newTokenBucket(rate, burst, now)
+	}
+
 	return &Session{
 		id:           id,
 		conn:         conn,
 		remoteHost:   host,
-		lastActivity: time.Now(),
+		lastActivity: now,
 		channels:     make(map[string]*Channel),
+		limiter:      limiter,
 		sendCh:       make(chan protocol.Message, sendQueueSize),
 		drainCh:      make(chan struct{}),
 		done:         make(chan struct{}),

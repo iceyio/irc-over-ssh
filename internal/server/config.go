@@ -8,17 +8,21 @@ import (
 
 // Config configures an IRC Server instance.
 type Config struct {
-	Addr          string
-	ServerName    string
-	Password      string
-	UsersFile     string
-	Users         map[string]string // Optional username -> bcrypt hash map.
-	PingInterval  time.Duration
-	PingTimeout   time.Duration
-	WriteTimeout  time.Duration
-	MaxClients    int
-	SendQueueSize int
-	Logger        *slog.Logger
+	Addr               string
+	ServerName         string
+	Password           string
+	UsersFile          string
+	Users              map[string]string // Optional username -> bcrypt hash map.
+	PingInterval       time.Duration
+	PingTimeout        time.Duration
+	WriteTimeout       time.Duration
+	MaxClients         int
+	MaxConnsPerIP      int     // Max concurrent connections per IP; < 0 disables.
+	RateLimitRate      float64 // Commands per second per session; < 0 disables.
+	RateLimitBurst     int     // Burst allowance per session.
+	ChannelHistorySize int     // Recent channel messages replayed on JOIN; < 0 disables.
+	SendQueueSize      int
+	Logger             *slog.Logger
 }
 
 // WithDefaults returns a copy of Config with zero values populated by safe defaults.
@@ -40,6 +44,18 @@ func (c Config) WithDefaults() Config {
 	}
 	if c.MaxClients <= 0 {
 		c.MaxClients = 256
+	}
+	if c.MaxConnsPerIP == 0 {
+		c.MaxConnsPerIP = 32
+	}
+	if c.RateLimitRate == 0 {
+		c.RateLimitRate = 15
+	}
+	if c.RateLimitBurst == 0 {
+		c.RateLimitBurst = 30
+	}
+	if c.ChannelHistorySize == 0 {
+		c.ChannelHistorySize = 50
 	}
 	if c.SendQueueSize <= 0 {
 		c.SendQueueSize = 128

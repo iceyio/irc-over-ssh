@@ -362,3 +362,109 @@ func TestConcurrentFanoutStress(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestPerIPConnectionLimit(t *testing.T) {
+	srv := startTestServer(t, Config{MaxConnsPerIP: 2})
+	addr := srv.Addr().String()
+
+	c1 := dialTestClient(t, addr)
+	c1.register("u1", "u1", "")
+	c2 := dialTestClient(t, addr)
+	c2.register("u2", "u2", "")
+
+	c3 := dialTestClient(t, addr)
+	errMsg := c3.readUntil(func(m protocol.Message) bool { return m.Command == "ERROR" })
+	if len(errMsg.Params) == 0 || !strings.Contains(errMsg.Params[0], "Too many connections") {
+		t.Fatalf("unexpected ERROR on 3rd IP connection: %#v", errMsg)
+	}
+
+	// Closing c1 frees a slot so a new connection succeeds.
+	c1.send("QUIT", "bye")
+	c1.readUntil(func(m protocol.Message) bool { return m.Command == "ERROR" })
+	_ = c1.conn.Close()
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		srv.mu.RLock()
+		count := srv.ipConns["127.0.0.1"]
+		srv.mu.RUnlock()
+		if count < 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	c4 := dialTestClient(t, addr)
+	c4.register("u4", "u4", "")
+}
+
+func TestSessionRateLimitingAndFloodDisconnect(t *testing.T) {
+	srv := startTestServer(t, Config{
+		RateLimitRate:  5,
+		RateLimitBurst: 4,
+	})
+	addr := srv.Addr().String()
+
+	c := dialTestClient(t, addr)
+	c.register("flooder", "flooder", "")
+	c.send("JOIN", "#spam")
+	c.readUntil(func(m protocol.Message) bool { return m.Command == protocol.RPL_ENDOFNAMES })
+
+	// Exhaust burst + trigger >=10 violations to force "Excess Flood" disconnect.
+	for i := 0; i < 20; i++ {
+		if err := c.conn.WriteMessage(protocol.Message{
+			Command: "PRIVMSG",
+			Params:  []string{"#spam", fmt.Sprintf("spam-%d", i)},
+		}, time.Now().Add(time.Second)); err != nil {
+			break
+		}
+	}
+
+	var gotNotice, gotFloodError bool
+	deadline := time.Now().Add(2 * time.Second)
+	for !gotNotice || !gotFloodError {
+		msg, err := c.conn.ReadMessage(deadline)
+		if err != nil {
+			t.Fatalf("read failed before flood disconnect (notice=%v error=%v): %v", gotNotice, gotFloodError, err)
+		}
+		if msg.Command == "NOTICE" && len(msg.Params) >= 2 && strings.Contains(msg.Params[1], "Rate limit") {
+			gotNotice = true
+		}
+		if msg.Command == "ERROR" && len(msg.Params) >= 1 && strings.Contains(msg.Params[0], "Excess Flood") {
+			gotFloodError = true
+		}
+	}
+}
+
+func TestChannelHistoryReplayOnJoin(t *testing.T) {
+	srv := startTestServer(t, Config{ChannelHistorySize: 3})
+	addr := srv.Addr().String()
+
+	alice := dialTestClient(t, addr)
+	alice.register("alice", "alice", "")
+	alice.send("JOIN", "#hist")
+	alice.readUntil(func(m protocol.Message) bool { return m.Command == protocol.RPL_ENDOFNAMES })
+
+	for i := 1; i <= 4; i++ {
+		alice.send("PRIVMSG", "#hist", fmt.Sprintf("msg-%d", i))
+	}
+
+	// Ensure server has processed all 4 messages by sending a PING round-trip.
+	alice.send("PING", "sync")
+	alice.readUntil(func(m protocol.Message) bool { return m.Command == "PONG" })
+
+	bob := dialTestClient(t, addr)
+	bob.register("bob", "bob", "")
+	bob.send("JOIN", "#hist")
+	bob.readUntil(func(m protocol.Message) bool { return m.Command == protocol.RPL_ENDOFNAMES })
+
+	// Should replay only the last 3 messages: msg-2, msg-3, msg-4.
+	var replayed []string
+	for i := 0; i < 3; i++ {
+		msg := bob.readUntil(func(m protocol.Message) bool { return m.Command == "PRIVMSG" && m.Params[0] == "#hist" })
+		replayed = append(replayed, msg.Params[1])
+	}
+	if !strings.Contains(replayed[0], "msg-2") || !strings.Contains(replayed[1], "msg-3") || !strings.Contains(replayed[2], "msg-4") {
+		t.Fatalf("unexpected history replay order/content: %#v", replayed)
+	}
+}

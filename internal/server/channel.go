@@ -8,6 +8,13 @@ import (
 	"github.com/isaiah76/irc-over-ssh/internal/protocol"
 )
 
+// HistoryEntry stores a recent channel message for replay on JOIN.
+type HistoryEntry struct {
+	Time   time.Time
+	Prefix string
+	Text   string
+}
+
 // Channel represents an IRC chat channel and its membership/mode state.
 // All fields are guarded by Server.mu.
 type Channel struct {
@@ -21,6 +28,7 @@ type Channel struct {
 	Members     map[*Session]struct{}
 	Operators   map[*Session]struct{}
 	Invited     map[string]struct{} // Normalized nicks.
+	History     []HistoryEntry
 }
 
 func newChannel(name string) *Channel {
@@ -59,6 +67,16 @@ func (ch *Channel) addMember(sess *Session, asOp bool) {
 func (ch *Channel) removeMember(sess *Session) {
 	delete(ch.Members, sess)
 	delete(ch.Operators, sess)
+}
+
+func (ch *Channel) addHistory(entry HistoryEntry, maxEntries int) {
+	if maxEntries <= 0 {
+		return
+	}
+	ch.History = append(ch.History, entry)
+	if len(ch.History) > maxEntries {
+		ch.History = ch.History[len(ch.History)-maxEntries:]
+	}
 }
 
 func (ch *Channel) modeString() (modes string, args []string) {
