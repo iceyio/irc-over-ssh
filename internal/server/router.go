@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/isaiah76/irc-over-ssh/internal/protocol"
+	"github.com/iceyio/irc-over-ssh/internal/protocol"
 )
 
 func (s *Server) handleMessage(sess *Session, msg protocol.Message) {

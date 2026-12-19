@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/isaiah76/irc-over-ssh/internal/protocol"
+	"github.com/iceyio/irc-over-ssh/internal/protocol"
 )
 
 // HistoryEntry stores a recent channel message for replay on JOIN.

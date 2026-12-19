@@ -9,7 +9,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/isaiah76/irc-over-ssh/internal/client"
+	"github.com/iceyio/irc-over-ssh/internal/client"
 	"github.com/muesli/termenv"
 )
 

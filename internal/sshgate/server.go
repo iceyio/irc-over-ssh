@@ -13,9 +13,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/isaiah76/irc-over-ssh/internal/client"
-	"github.com/isaiah76/irc-over-ssh/internal/client/tui"
-	"github.com/isaiah76/irc-over-ssh/internal/protocol"
+	"github.com/iceyio/irc-over-ssh/internal/client"
+	"github.com/iceyio/irc-over-ssh/internal/client/tui"
+	"github.com/iceyio/irc-over-ssh/internal/protocol"
 	"github.com/muesli/termenv"
 	"golang.org/x/crypto/ssh"
 )

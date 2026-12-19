@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/isaiah76/irc-over-ssh/internal/sshgate"
+	"github.com/iceyio/irc-over-ssh/internal/sshgate"
 )
 
 func main() {

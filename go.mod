@@ -1,4 +1,4 @@
-module github.com/isaiah76/irc-over-ssh
+module github.com/iceyio/irc-over-ssh
 
 go 1.27.4
 

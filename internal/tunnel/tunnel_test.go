@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/isaiah76/irc-over-ssh/internal/protocol"
-	"github.com/isaiah76/irc-over-ssh/internal/server"
-	"github.com/isaiah76/irc-over-ssh/internal/transport"
+	"github.com/iceyio/irc-over-ssh/internal/protocol"
+	"github.com/iceyio/irc-over-ssh/internal/server"
+	"github.com/iceyio/irc-over-ssh/internal/transport"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )

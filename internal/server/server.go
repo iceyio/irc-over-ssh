@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/isaiah76/irc-over-ssh/internal/protocol"
-	"github.com/isaiah76/irc-over-ssh/internal/transport"
+	"github.com/iceyio/irc-over-ssh/internal/protocol"
+	"github.com/iceyio/irc-over-ssh/internal/transport"
 )
 
 // Server is a concurrent TCP IRC server managing sessions, channels, and message routing.

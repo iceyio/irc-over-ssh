@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/isaiah76/irc-over-ssh/internal/server"
+	"github.com/iceyio/irc-over-ssh/internal/server"
 )
 
 func startTestServer(t *testing.T, cfg server.Config) string {

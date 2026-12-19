@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/isaiah76/irc-over-ssh/internal/protocol"
-	"github.com/isaiah76/irc-over-ssh/internal/transport"
+	"github.com/iceyio/irc-over-ssh/internal/protocol"
+	"github.com/iceyio/irc-over-ssh/internal/transport"
 )
 
 // DialFunc dials a network connection to the target IRC server address.

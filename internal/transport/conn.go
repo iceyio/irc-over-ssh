@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/isaiah76/irc-over-ssh/internal/protocol"
+	"github.com/iceyio/irc-over-ssh/internal/protocol"
 )
 
 const readerBufSize = 1024

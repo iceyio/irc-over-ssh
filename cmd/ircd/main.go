@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/isaiah76/irc-over-ssh/internal/server"
+	"github.com/iceyio/irc-over-ssh/internal/server"
 	"golang.org/x/term"
 )
 
